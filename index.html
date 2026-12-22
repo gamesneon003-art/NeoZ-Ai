@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111318">
+<title>Minha IA</title>
+<style>
+:root{color-scheme:dark;--bg:#111318;--panel:#191d25;--panel2:#202631;--line:#2c3441;--text:#edf1f7;--muted:#9aa6b6;--accent:#8b7cff;--accent2:#6d5ce8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh}
+.app{max-width:980px;height:100dvh;margin:auto;display:flex;flex-direction:column;padding:0 18px}
+header{display:flex;align-items:center;justify-content:space-between;padding:18px 0;border-bottom:1px solid var(--line);gap:12px}
+.brand{display:flex;align-items:center;gap:11px}.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#a89cff,#6554df);display:grid;place-items:center;font-weight:800;color:#fff;font-size:19px}
+h1{font-size:17px;margin:0}.sub{font-size:12px;color:var(--muted)}
+.status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:7px}.dot{width:8px;height:8px;border-radius:50%;background:#e0a84c;flex:none}
+main{flex:1;overflow:auto;padding:24px 0;display:flex;flex-direction:column;gap:16px}
+.welcome{margin:auto;text-align:center;max-width:570px;padding:32px 16px}.welcome .big{font-size:38px;margin-bottom:8px}.welcome h2{font-size:23px;margin:0 0 8px}.welcome p{color:var(--muted);margin:0}
+.message{max-width:82%;padding:12px 15px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}.user{align-self:flex-end;background:#5145ad}.assistant{align-self:flex-start;background:var(--panel2);border:1px solid var(--line)}
+.composer{padding:14px 0 18px;border-top:1px solid var(--line)}.tools{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px;color:var(--muted);font-size:12px;gap:10px}
+.inputrow{display:flex;gap:9px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:9px}
+textarea{flex:1;resize:none;min-height:44px;max-height:150px;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:9px}
+button{border:0;border-radius:12px;padding:10px 15px;background:var(--accent2);color:white;font-weight:650;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:7px 11px;font-size:12px}
+.progress{height:6px;background:var(--panel2);border-radius:9px;overflow:hidden;margin-top:9px;display:none}.bar{height:100%;width:0;background:var(--accent);transition:width .2s}
+.note{font-size:11px;color:var(--muted);margin-top:8px;text-align:center}
+@media(max-width:600px){.app{padding:0 12px}header{align-items:flex-start;flex-wrap:wrap}.message{max-width:92%}.welcome{padding:20px 8px}.status{margin-left:auto}}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+ <div class="brand"><div class="logo">M</div><div><h1>Minha IA</h1><div class="sub">Qwen3-1.7B Abliterated · modo rápido</div></div></div>
+ <div style="display:flex;align-items:center;gap:10px"><div class="status"><span class="dot" id="dot"></span><span id="status">Modelo não carregado</span></div><button class="secondary" id="loadBtn">Carregar IA</button></div>
+</header>
+<main id="chat">
+ <div class="welcome" id="welcome"><div class="big">✦</div><h2>Olá! Eu sou a Minha IA.</h2><p>Qwen3-1.7B otimizado: GPU automática, contexto enxuto e respostas progressivas.</p></div>
+</main>
+<div class="composer">
+ <div class="tools"><span id="hint">As conversas ficam salvas neste navegador.</span><button class="secondary" id="clearBtn">Limpar conversa</button></div>
+ <div class="inputrow"><textarea id="prompt" placeholder="Escreva uma mensagem..." rows="1"></textarea><button id="sendBtn" disabled>Enviar ↑</button></div>
+ <div class="progress" id="progress"><div class="bar" id="bar"></div></div>
+ <div class="note">Modo rápido: tenta usar WebGPU automaticamente, reduz o contexto enviado e mostra a resposta conforme é gerada. A velocidade depende do hardware e do suporte do navegador.</div>
+</div>
+</div>
+<script type="module">
+const MODEL_REPO = "tensorblock/huihui-ai_Huihui-Qwen3-1.7B-abliterated-v2-GGUF";
+const MODEL_FILE = "Huihui-Qwen3-1.7B-abliterated-v2-Q3_K_M.gguf";
+const $ = id => document.getElementById(id);
+const chatEl = $("chat"), promptEl = $("prompt");
+let wllama = null, ready = false, busy = false;
+let messages = [];
+try { messages = JSON.parse(localStorage.getItem("minhaia_messages_v2") || "[]"); } catch {}
+const systemPrompt = [
+ "Você é a Minha IA, uma assistente conversacional.",
+ "Responda em português brasileiro, a menos que a pessoa peça outro idioma.",
+ "Entenda a intenção e o contexto da mensagem antes de responder.",
+ "Seja natural, amigável, clara e objetiva. Não repita a pergunta sem necessidade.",
+ "Use o histórico recente para manter continuidade e não contradiga informações já dadas.",
+ "Não invente fatos, fontes, capacidades ou ações. Se não souber, admita.",
+ "Não mostre raciocínio interno; apresente diretamente a resposta útil."
+].join(" ");
+function status(t, good=false){$("status").textContent=t;$("dot").style.background=good?"#55c98b":"#e0a84c";}
+function save(){localStorage.setItem("minhaia_messages_v2",JSON.stringify(messages));}
+function bubble(role,text){const d=document.createElement("div");d.className="message "+(role==="user"?"user":"assistant");d.textContent=text;chatEl.appendChild(d);chatEl.scrollTop=chatEl.scrollHeight;return d;}
+function renderHistory(){
+ chatEl.innerHTML="";
+ if(!messages.length){chatEl.innerHTML='<div class="welcome" id="welcome"><div class="big">✦</div><h2>Olá! Eu sou a Minha IA.</h2><p>Qwen3-1.7B otimizado: GPU automática, contexto enxuto e respostas progressivas.</p></div>';return;}
+ for(const m of messages){if(m.role==="user"||m.role==="assistant")bubble(m.role,m.content);}
+}
+renderHistory();
+if(!navigator.gpu){
+ $("hint").textContent="WebGPU não detectado: a IA poderá ficar mais lenta usando CPU.";
+}else{
+ $("hint").textContent="WebGPU detectado no navegador · aceleração de GPU será tentada automaticamente.";
+}
+async function loadModel(){
+ if(ready||busy)return;
+ busy=true;$("loadBtn").disabled=true;$("progress").style.display="block";$("bar").style.width="0%";
+ try{
+  status("Preparando mecanismo...");
+  const [{Wllama}, wasmModule] = await Promise.all([
+   import("https://esm.sh/@wllama/wllama"),
+   import("https://esm.sh/@wllama/wllama/esm/wasm-from-cdn.js")
+  ]);
+  const WasmFromCDN = wasmModule.default || wasmModule;
+  wllama = new Wllama(WasmFromCDN);
+  status("Conectando ao Hugging Face...");
+  await wllama.loadModelFromHF(
+   {repo:MODEL_REPO,file:MODEL_FILE},
+   {
+    // Configuração voltada à velocidade, mantendo o mesmo arquivo/modelo.
+    n_ctx:2048,
+    n_batch:512,
+    n_ubatch:256,
+    n_parallel:1,
+    n_gpu_layers:99999,
+    offload_kqv:true,
+    flash_attn:true,
+    warmup:true,
+    jinja:true,
+    useCache:true,
+    progressCallback:({loaded,total})=>{
+     if(total>0){
+      const pct=Math.min(100,Math.round(loaded/total*100));
+      $("bar").style.width=pct+"%";
+      status(`Baixando modelo: ${pct}%`);
+     } else {
+      status(`Baixando modelo: ${(loaded/1048576).toFixed(0)} MB`);
+     }
+    }
+   }
+  );
+  ready=true;$("sendBtn").disabled=false;$("loadBtn").textContent="IA carregada";
+  $("bar").style.width="100%";status("Pronta para conversar",true);
+  $("hint").textContent="Qwen3-1.7B carregado. Histórico salvo localmente.";
+ }catch(e){
+  console.error(e);status("Falha ao carregar");
+  let msg=e?.message||String(e);
+  if(/memory|alloc|abort|out of memory/i.test(msg))msg+="\n\nO navegador pode não ter memória suficiente para carregar o modelo.";
+  alert("Não consegui carregar o Qwen3-1.7B: "+msg+"\n\nConfira a conexão e tente novamente. Nenhuma resposta simulada será exibida.");
+  $("loadBtn").disabled=false;$("loadBtn").textContent="Tentar novamente";
+ }finally{busy=false;}
+}
+async function send(){
+ const text=promptEl.value.trim();if(!text||!ready||busy)return;
+ promptEl.value="";promptEl.style.height="44px";
+ messages.push({role:"user",content:text});save();
+ if($("welcome"))$("welcome").remove();
+ bubble("user",text);
+ busy=true;$("sendBtn").disabled=true;
+ const out=bubble("assistant","Preparando resposta...");
+ const started=performance.now();
+ let fullText="", firstToken=false;
+ try{
+  // Menos histórico reduz o trabalho de leitura antes da primeira palavra.
+  // O cache de prompt permite ao mecanismo reaproveitar o prefixo quando possível.
+  const context=[{role:"system",content:systemPrompt},...messages.slice(-6)];
+  out.textContent="Gerando...";
+  const stream=await wllama.createChatCompletion({
+   messages:context,
+   temperature:0.65,
+   top_p:0.85,
+   top_k:30,
+   max_tokens:256,
+   stream:true,
+   cache_prompt:true,
+   chat_template_kwargs:{enable_thinking:false}
+  });
+  for await (const chunk of stream){
+   const delta=chunk.choices?.[0]?.delta?.content;
+   if(typeof delta==="string" && delta.length){
+    fullText+=delta;
+    if(!firstToken){
+     firstToken=true;
+     const elapsed=((performance.now()-started)/1000).toFixed(1);
+     $("hint").textContent=`Primeiro texto em ${elapsed}s · resposta em andamento`;
+    }
+    // Oculta tokens de raciocínio, caso o modelo ainda os emita.
+    let visible=fullText;
+    if(visible.includes("<think>")){
+     const close=visible.indexOf("</think>");
+     visible=close>=0?visible.slice(close+8):"";
+    }
+    out.textContent=visible.trimStart()||"Gerando resposta...";
+    chatEl.scrollTop=chatEl.scrollHeight;
+   }
+  }
+  let answer=fullText.trim();
+  answer=answer.replace(/^<think>[\s\S]*?<\/think>\s*/i,"").trim();
+  if(!answer)answer="Não consegui gerar uma resposta desta vez.";
+  out.textContent=answer;
+  messages.push({role:"assistant",content:answer});save();
+  const elapsed=((performance.now()-started)/1000).toFixed(1);
+  $("hint").textContent=`Resposta gerada em ${elapsed}s · histórico salvo localmente`;
+ }catch(e){
+  out.textContent="Erro ao gerar resposta: "+(e?.message||e);
+  console.error(e);
+ }finally{
+  busy=false;$("sendBtn").disabled=!ready;chatEl.scrollTop=chatEl.scrollHeight;
+ }
+}
+$("loadBtn").addEventListener("click",loadModel);
+$("sendBtn").addEventListener("click",send);
+$("clearBtn").addEventListener("click",()=>{if(confirm("Apagar o histórico desta conversa neste navegador?")){messages=[];save();renderHistory();}});
+promptEl.addEventListener("input",()=>{promptEl.style.height="44px";promptEl.style.height=Math.min(promptEl.scrollHeight,150)+"px";});
+promptEl.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}});
+</script>
+</body>
+</html>
