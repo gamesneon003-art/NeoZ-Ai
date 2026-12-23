@@ -1,1 +1,1 @@
-# NeoZ-Ai
+# NeoZ LM Ai
